@@ -104,6 +104,19 @@
   .seg button.on { background: var(--card); color: var(--ink); font-weight: 700; box-shadow: 0 1px 3px rgba(0,0,0,.1); }
   .hint { font-size: 13px; color: var(--muted); margin-top: 6px; }
   a { color: var(--accent); }
+  .chips { display: flex; gap: 8px; overflow-x: auto; padding: 2px 0 4px; scrollbar-width: none; }
+  .chips::-webkit-scrollbar { display: none; }
+  .chip { flex: none; border: 1px solid var(--line); background: var(--bg); color: var(--ink); border-radius: 12px; padding: 8px 12px;
+    font: inherit; font-size: 14px; cursor: pointer; text-align: left; max-width: 200px; position: relative; }
+  .chip small { display: block; color: var(--muted); font-size: 12px; }
+  .chip .nm { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
+  .chip.fav { border-color: var(--accent); }
+  .chip .x { position: absolute; top: -7px; right: -7px; width: 20px; height: 20px; border-radius: 50%; background: var(--warn); color: #fff;
+    font-size: 12px; line-height: 20px; text-align: center; }
+  .toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(92px + env(safe-area-inset-bottom)); background: var(--ink); color: var(--bg);
+    padding: 10px 14px; border-radius: 12px; font-size: 14px; display: none; align-items: center; gap: 12px; z-index: 20; max-width: 92vw; }
+  .toast.show { display: flex; }
+  .toast button { background: transparent; border: 0; color: var(--accent); font: inherit; font-weight: 700; cursor: pointer; padding: 0; }
   .hidden { display: none !important; }
 </style>
 </head>
@@ -131,6 +144,15 @@
       <div class="macro"><span class="muted"><span class="dot" style="background:var(--prot)"></span>단백질</span><b id="mProt">0g</b></div>
       <div class="macro"><span class="muted"><span class="dot" style="background:var(--fat)"></span>지방</span><b id="mFat">0g</b></div>
     </div>
+  </div>
+
+  <div class="card" id="quickCard">
+    <div style="display:flex;justify-content:space-between;align-items:center">
+      <div style="font-weight:700">⭐ 자주 먹는 것</div>
+      <button class="icon-btn" id="btnFavEdit" style="font-size:14px;color:var(--muted)">편집</button>
+    </div>
+    <div class="hint" style="margin:2px 0 8px">누르면 바로 기록돼요.</div>
+    <div class="chips" id="quickChips"></div>
   </div>
 
   <div class="card">
@@ -182,7 +204,12 @@
       <button data-v="아침">아침</button><button data-v="점심">점심</button><button data-v="저녁">저녁</button><button data-v="간식">간식</button>
     </div>
     <div id="items"></div>
-    <button class="btn sec" id="btnAddItem">+ 음식 직접 추가</button>
+    <div id="sheetQuickWrap">
+      <label class="f">⭐ 자주 먹는 것에서 추가</label>
+      <div class="chips" id="sheetChips"></div>
+    </div>
+    <button class="btn sec" id="btnAddItem" style="margin-top:8px">+ 음식 직접 추가</button>
+    <button class="btn sec" id="btnFavSave" style="margin-top:8px">⭐ 이 구성을 자주 먹는 것에 저장</button>
     <div class="sum"><span class="muted">합계</span><span class="big" style="font-size:26px" id="sheetTotal">0 kcal</span></div>
     <button class="btn pri" id="btnSave">저장</button>
     <button class="btn danger hidden" id="btnDelete" style="margin-top:6px">이 기록 삭제</button>
@@ -266,6 +293,8 @@
   <div id="wList"></div>
   <button class="btn sec" id="btnWClose" style="margin-top:12px">닫기</button>
 </div>
+
+<div class="toast" id="toast"><span id="toastMsg"></span><button id="toastUndo">되돌리기</button></div>
 
 <script>
 (() => {
@@ -504,6 +533,7 @@
     }
     renderWeek(goal);
     renderWeight();
+    renderQuick();
   }
 
   function renderWeight() {
@@ -681,6 +711,101 @@
 
   const blankItem = () => ({ name: '', grams: 100, kcal: 0, carbs: 0, protein: 0, fat: 0, base: null });
 
+  // ---------- 자주 먹는 것 ----------
+  // 즐겨찾기(직접 저장한 구성) + 최근 60일 동안 자주 기록한 음식(자동)
+  const cleanItem = it => ({ name: String(it.name || '음식'), grams: r0(it.grams), kcal: r0(it.kcal), carbs: r1(it.carbs), protein: r1(it.protein), fat: r1(it.fat) });
+  const getFavs = () => readJSON('favs', []);
+  const setFavs = f => ls.set('favs', JSON.stringify(f));
+  let favEdit = false;
+
+  async function quickOptions() {
+    const favs = getFavs().map(f => ({ key: 'f:' + f.id, fav: true, id: f.id, name: f.name, items: f.items }));
+    const since = addDays(ymd(new Date()), -60);
+    const count = {};
+    for (const m of await allMeals()) {
+      if (m.date < since) continue;
+      for (const it of m.items) {
+        const k = (it.name || '').trim();
+        if (!k) continue;
+        const c = count[k] || (count[k] = { n: 0, last: 0, item: it });
+        c.n++;
+        if (m.createdAt >= c.last) { c.last = m.createdAt; c.item = it; } // 가장 최근 양으로
+      }
+    }
+    const favNames = new Set(getFavs().filter(f => f.items.length === 1).map(f => f.items[0].name));
+    const auto = Object.entries(count).filter(([k, c]) => c.n >= 2 && !favNames.has(k))
+      .sort((a, b) => b[1].n - a[1].n || b[1].last - a[1].last).slice(0, 8)
+      .map(([k, c]) => ({ key: 'a:' + k, fav: false, name: k, items: [cleanItem(c.item)] }));
+    return [...favs, ...auto];
+  }
+  function chipHtml(o, withX) {
+    const kcal = r0(sumItems(o.items).kcal);
+    return `<button class="chip ${o.fav ? 'fav' : ''}" data-key="${esc(o.key)}">
+      <span class="nm">${o.fav ? '⭐ ' : ''}${esc(o.name)}</span><small>${kcal.toLocaleString()} kcal${o.items.length > 1 ? ` · ${o.items.length}가지` : ''}</small>
+      ${withX && o.fav ? '<span class="x">✕</span>' : ''}</button>`;
+  }
+  let quickCache = [];
+  async function renderQuick() {
+    quickCache = await quickOptions();
+    $('quickCard').classList.toggle('hidden', !quickCache.length);
+    $('quickChips').innerHTML = quickCache.map(o => chipHtml(o, favEdit)).join('');
+    $('btnFavEdit').classList.toggle('hidden', !getFavs().length);
+    $('btnFavEdit').textContent = favEdit ? '완료' : '편집';
+  }
+  $('btnFavEdit').onclick = () => { favEdit = !favEdit; renderQuick(); };
+
+  let toastTimer = null, undoFn = null;
+  function toast(msg, undo) {
+    $('toastMsg').textContent = msg; undoFn = undo;
+    $('toastUndo').classList.toggle('hidden', !undo);
+    $('toast').classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => $('toast').classList.remove('show'), 4000);
+  }
+  $('toastUndo').onclick = async () => { $('toast').classList.remove('show'); if (undoFn) { await undoFn(); undoFn = null; } };
+
+  $('quickChips').addEventListener('click', async e => {
+    const c = e.target.closest('.chip'); if (!c) return;
+    const o = quickCache.find(x => x.key === c.dataset.key); if (!o) return;
+    if (favEdit) {
+      if (o.fav && confirm(`'${o.name}'을(를) 자주 먹는 것에서 뺄까요?`)) { setFavs(getFavs().filter(f => f.id !== o.id)); renderQuick(); }
+      return;
+    }
+    const today = ymd(new Date());
+    const meal = { id: uid(), date: curDate, createdAt: curDate === today ? Date.now() : parseYmd(curDate).getTime() + 12 * 3600e3,
+      mealType: guessMealType(), photo: null, note: '', memo: '', items: o.items.map(cleanItem) };
+    await putMeal(meal);
+    await render();
+    toast(`${o.name} 추가 (${meal.mealType})`, async () => { await delMeal(meal.id); render(); });
+  });
+
+  async function renderSheetChips() {
+    const opts = await quickOptions();
+    $('sheetQuickWrap').classList.toggle('hidden', !opts.length);
+    $('sheetChips').innerHTML = opts.map(o => chipHtml(o, false)).join('');
+    $('sheetChips').onclick = e => {
+      const c = e.target.closest('.chip'); if (!c) return;
+      const o = opts.find(x => x.key === c.dataset.key); if (!o) return;
+      // 비어 있는 직접 입력 칸 하나만 있으면 그걸 대신해요
+      if (draft.items.length === 1 && !draft.items[0].name && !Number(draft.items[0].kcal)) draft.items = [];
+      for (const it of o.items) { const ci = cleanItem(it); draft.items.push({ ...ci, base: { ...ci } }); }
+      renderItems();
+    };
+  }
+
+  $('btnFavSave').onclick = () => {
+    const items = draft.items.filter(it => (it.name || '').trim()).map(cleanItem);
+    if (!items.length) { $('addErr').textContent = '저장할 음식이 없어요.'; return; }
+    const def = items.length === 1 ? items[0].name : items.map(i => i.name).slice(0, 3).join(' + ');
+    const name = prompt('이름을 정해 주세요', def);
+    if (name === null) return;
+    const favs = getFavs();
+    favs.unshift({ id: uid(), name: name.trim() || def, items });
+    setFavs(favs);
+    toast(`'${name.trim() || def}' 저장했어요`);
+    renderSheetChips(); renderQuick();
+  };
+
   function showResult() {
     $('resultArea').classList.remove('hidden');
     $('btnManual').classList.add('hidden');
@@ -690,6 +815,7 @@
     $('mealDate').max = ymd(new Date());
     $('mealDate').value = draft.isEdit ? draft.orig.date : curDate;
     renderItems();
+    renderSheetChips();
   }
 
   function setMealType(v) {
@@ -899,7 +1025,7 @@
 
   // ---------- 백업 ----------
   $('btnExport').onclick = async () => {
-    const data = { app: 'bablog', version: 1, exportedAt: new Date().toISOString(), goal: settings().goal, profile: getProfile(), weights: getWeightMap(), meals: await allMeals() };
+    const data = { app: 'bablog', version: 1, exportedAt: new Date().toISOString(), goal: settings().goal, profile: getProfile(), weights: getWeightMap(), favs: getFavs(), meals: await allMeals() };
     const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
@@ -923,6 +1049,11 @@
         setWeightMap(wm);
       }
       if (data.profile && typeof data.profile === 'object' && !getProfile().sex) setProfile(data.profile);
+      if (Array.isArray(data.favs)) {
+        const favs = getFavs(), ids = new Set(favs.map(f => f.id));
+        for (const f of data.favs) if (f && f.id && !ids.has(f.id) && Array.isArray(f.items)) favs.push(f);
+        setFavs(favs);
+      }
       $('setErr').textContent = `식사 ${data.meals.length}개, 몸무게 ${wn}개 기록을 불러왔어요.`;
       render();
     } catch (err) { $('setErr').textContent = '불러오기 실패: ' + err.message; }
