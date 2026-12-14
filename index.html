@@ -142,6 +142,15 @@
     <div style="font-weight:700">최근 7일</div>
     <div class="week" id="week"></div>
   </div>
+
+  <div class="card">
+    <div class="top" style="display:flex;justify-content:space-between;align-items:center">
+      <div style="font-weight:700">몸무게</div>
+      <button class="btn sec" id="btnWeight" style="width:auto;padding:7px 12px;font-size:14px">+ 기록</button>
+    </div>
+    <div id="weightSummary" style="margin-top:6px"></div>
+    <div id="weightChart"></div>
+  </div>
 </div>
 
 <button class="fab" id="btnAdd">📷 음식 기록</button>
@@ -199,6 +208,37 @@
   <label class="f">하루 목표 칼로리</label>
   <input type="number" id="goal" inputmode="numeric" min="500" max="6000" step="50">
 
+  <div class="item" style="margin-top:14px">
+    <div style="font-weight:700">목표 칼로리 계산기</div>
+    <div class="hint" style="margin-top:2px">몸무게는 가장 최근에 기록한 값을 써요.</div>
+    <label class="f">성별</label>
+    <div class="seg" id="pSex"><button data-v="m">남</button><button data-v="f">여</button></div>
+    <div class="row">
+      <div><label class="f">출생연도</label><input type="number" id="pBirth" inputmode="numeric" placeholder="1995"></div>
+      <div><label class="f">키 (cm)</label><input type="number" id="pHeight" inputmode="decimal" placeholder="170"></div>
+    </div>
+    <label class="f">평소 활동량</label>
+    <select id="pAct">
+      <option value="1.2">거의 앉아서 지냄 (운동 거의 안 함)</option>
+      <option value="1.375">가볍게 움직임 (운동 주 1~3회)</option>
+      <option value="1.55">보통 (운동 주 3~5회)</option>
+      <option value="1.725">많이 움직임 (운동 주 6~7회)</option>
+      <option value="1.9">아주 많이 (몸 쓰는 일 + 운동)</option>
+    </select>
+    <label class="f">목표</label>
+    <select id="pGoal">
+      <option value="0">유지</option>
+      <option value="-250">천천히 감량 (하루 -250 kcal)</option>
+      <option value="-500">감량 (하루 -500 kcal)</option>
+      <option value="300">증량 (하루 +300 kcal)</option>
+    </select>
+    <label style="display:flex;gap:8px;align-items:center;margin-top:12px;font-size:14px">
+      <input type="checkbox" id="pAuto" style="width:auto"> 몸무게를 기록하면 목표를 자동으로 다시 계산
+    </label>
+    <div class="note" id="calcOut" style="margin-top:10px"></div>
+    <button class="btn sec" id="btnCalc">계산해서 목표에 넣기</button>
+  </div>
+
   <button class="btn pri" id="btnSaveSet" style="margin-top:14px">저장</button>
 
   <label class="f" style="margin-top:20px">백업</label>
@@ -210,6 +250,21 @@
   <div class="hint">기록은 이 폰의 브라우저에만 저장돼요. 가끔 내보내기로 백업해 두세요.</div>
   <div class="err" id="setErr"></div>
   <button class="btn sec" id="btnCloseSet" style="margin-top:14px">닫기</button>
+</div>
+
+<!-- 몸무게 시트 -->
+<div class="sheet" id="wSheet" role="dialog" aria-modal="true">
+  <h2>몸무게 기록</h2>
+  <div class="row">
+    <div><label class="f">날짜</label><input type="date" id="wDate"></div>
+    <div><label class="f">몸무게 (kg)</label><input type="number" id="wKg" inputmode="decimal" step="0.1" placeholder="70.0"></div>
+  </div>
+  <div class="hint">같은 날짜에 다시 기록하면 덮어써요.</div>
+  <div class="err" id="wErr"></div>
+  <button class="btn pri" id="btnWSave" style="margin-top:8px">저장</button>
+  <label class="f" style="margin-top:18px">최근 기록</label>
+  <div id="wList"></div>
+  <button class="btn sec" id="btnWClose" style="margin-top:12px">닫기</button>
 </div>
 
 <script>
@@ -259,6 +314,32 @@
     model: ls.get('model', DEFAULT_MODEL),
     goal: Number(ls.get('goal', '2000')) || 2000
   });
+
+  // ---------- 몸무게 · 프로필 ----------
+  const readJSON = (k, d) => { try { return JSON.parse(ls.get(k, '')) ?? d; } catch { return d; } };
+  const getWeightMap = () => readJSON('weights', {});            // { 'YYYY-MM-DD': kg }
+  const setWeightMap = m => ls.set('weights', JSON.stringify(m));
+  const weightList = () => Object.entries(getWeightMap()).map(([date, kg]) => ({ date, kg: Number(kg) }))
+    .filter(w => w.kg > 0).sort((a, b) => a.date < b.date ? -1 : 1);
+  const latestWeight = () => { const l = weightList(); return l.length ? l[l.length - 1] : null; };
+  const getProfile = () => readJSON('profile', { sex: '', birth: '', height: '', act: '1.2', delta: '0', auto: false });
+  const setProfile = p => ls.set('profile', JSON.stringify(p));
+
+  // Mifflin-St Jeor 공식으로 기초대사량 → 활동량 곱하기 → 목표에 맞게 더하거나 빼기
+  function calcGoal(p, kg) {
+    const birth = Number(p.birth), h = Number(p.height);
+    if (!(p.sex === 'm' || p.sex === 'f') || !birth || !h || !kg) return null;
+    const age = new Date().getFullYear() - birth;
+    if (age < 10 || age > 110 || h < 100 || h > 250) return null;
+    const bmr = 10 * kg + 6.25 * h - 5 * age + (p.sex === 'm' ? 5 : -161);
+    const tdee = bmr * (Number(p.act) || 1.2);
+    let goal = tdee + (Number(p.delta) || 0);
+    // 감량해도 기초대사량이나 최소 권장치(남 1500 / 여 1200) 밑으로는 안 내려가게
+    const floor = Math.max(bmr, p.sex === 'm' ? 1500 : 1200);
+    const floored = goal < floor;
+    if (floored) goal = floor;
+    return { age, bmr: Math.round(bmr), tdee: Math.round(tdee), goal: Math.round(goal / 10) * 10, floored };
+  }
 
   // ---------- 유틸 ----------
   const $ = id => document.getElementById(id);
@@ -419,7 +500,88 @@
       }).join('');
     }
     renderWeek(goal);
+    renderWeight();
   }
+
+  function renderWeight() {
+    const list = weightList();
+    if (!list.length) {
+      $('weightSummary').innerHTML = `<div class="empty" style="padding:8px 0 0">아직 몸무게 기록이 없어요.</div>`;
+      $('weightChart').innerHTML = '';
+      return;
+    }
+    const last = list[list.length - 1];
+    const since = addDays(ymd(new Date()), -30);
+    const recent = list.filter(w => w.date >= since);
+    const first = recent.length > 1 ? recent[0] : (list.length > 1 ? list[list.length - 2] : null);
+    let diff = '';
+    if (first && first.date !== last.date) {
+      const d = r1(last.kg - first.kg);
+      const fd = parseYmd(first.date);
+      diff = `<span class="muted"> · ${fd.getMonth() + 1}/${fd.getDate()}보다 ${d > 0 ? '+' : ''}${d}kg</span>`;
+    }
+    const ld = parseYmd(last.date);
+    $('weightSummary').innerHTML = `<span class="big" style="font-size:28px">${r1(last.kg)}</span><span class="muted"> kg (${ld.getMonth() + 1}/${ld.getDate()})</span>${diff}`;
+
+    const pts = list.slice(-30);
+    if (pts.length < 2) { $('weightChart').innerHTML = ''; return; }
+    const W = 320, H = 110, P = 14;
+    const t0 = parseYmd(pts[0].date).getTime(), t1 = parseYmd(pts[pts.length - 1].date).getTime();
+    const kgs = pts.map(p => p.kg);
+    let lo = Math.min(...kgs), hi = Math.max(...kgs);
+    if (hi - lo < 1) { lo -= 0.5; hi += 0.5; }
+    const x = p => P + (t1 === t0 ? 0 : (parseYmd(p.date).getTime() - t0) / (t1 - t0)) * (W - 2 * P);
+    const y = kg => P + (1 - (kg - lo) / (hi - lo)) * (H - 2 * P);
+    const line = pts.map(p => `${x(p).toFixed(1)},${y(p.kg).toFixed(1)}`).join(' ');
+    $('weightChart').innerHTML = `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;margin-top:8px" aria-label="몸무게 변화 그래프">
+      <text x="${W - 2}" y="${P - 3}" text-anchor="end" font-size="10" fill="var(--muted)">${r1(hi)}</text>
+      <text x="${W - 2}" y="${H - 2}" text-anchor="end" font-size="10" fill="var(--muted)">${r1(lo)}</text>
+      <polyline points="${line}" fill="none" stroke="var(--accent)" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+      ${pts.map(p => `<circle cx="${x(p).toFixed(1)}" cy="${y(p.kg).toFixed(1)}" r="3" fill="var(--accent)"/>`).join('')}
+    </svg>`;
+  }
+
+  // ---------- 몸무게 기록 시트 ----------
+  function renderWList() {
+    const l = weightList().slice(-10).reverse();
+    $('wList').innerHTML = l.length ? l.map(w => {
+      const d = parseYmd(w.date);
+      return `<div class="meal" style="align-items:center;padding:8px 0">
+        <div class="body">${d.getMonth() + 1}월 ${d.getDate()}일 (${DOW[d.getDay()]})</div>
+        <b>${r1(w.kg)} kg</b>
+        <button class="icon-btn" data-wdel="${w.date}" aria-label="삭제">🗑️</button></div>`;
+    }).join('') : `<div class="muted">기록이 없어요.</div>`;
+  }
+  $('btnWeight').onclick = () => {
+    $('wDate').max = ymd(new Date());
+    $('wDate').value = curDate;
+    const m = getWeightMap();
+    const lw = latestWeight();
+    $('wKg').value = m[curDate] ?? (lw ? lw.kg : '');
+    $('wErr').textContent = '';
+    renderWList();
+    openSheet('wSheet');
+  };
+  $('btnWClose').onclick = closeSheets;
+  $('btnWSave').onclick = () => {
+    const kg = r1($('wKg').value);
+    let date = $('wDate').value || curDate;
+    if (date > ymd(new Date())) date = ymd(new Date());
+    if (!(kg >= 20 && kg <= 400)) { $('wErr').textContent = '몸무게를 kg로 확인해 주세요.'; return; }
+    const m = getWeightMap(); m[date] = kg; setWeightMap(m);
+    const p = getProfile();
+    if (p.auto) {
+      const c = calcGoal(p, latestWeight().kg);
+      if (c) ls.set('goal', String(c.goal));
+    }
+    closeSheets(); render();
+  };
+  $('wList').addEventListener('click', e => {
+    const d = e.target.dataset.wdel;
+    if (!d || !confirm('이 몸무게 기록을 지울까요?')) return;
+    const m = getWeightMap(); delete m[d]; setWeightMap(m);
+    renderWList(); render();
+  });
 
   async function renderWeek(goal) {
     const all = await allMeals();
@@ -670,9 +832,40 @@
     $('apiKey').value = s.key;
     $('goal').value = s.goal;
     fillModelSelect(JSON.parse(ls.get('models', '[]')), s.model);
+    const p = getProfile();
+    setSex(p.sex);
+    $('pBirth').value = p.birth; $('pHeight').value = p.height;
+    $('pAct').value = p.act || '1.2'; $('pGoal').value = p.delta || '0';
+    $('pAuto').checked = !!p.auto;
+    updateCalc();
     $('setErr').textContent = '';
     openSheet('setSheet');
   };
+
+  let sexSel = '';
+  function setSex(v) {
+    sexSel = v || '';
+    document.querySelectorAll('#pSex button').forEach(b => b.classList.toggle('on', b.dataset.v === sexSel));
+  }
+  document.querySelectorAll('#pSex button').forEach(b => b.onclick = () => { setSex(b.dataset.v); updateCalc(); });
+  const formProfile = () => ({
+    sex: sexSel, birth: $('pBirth').value.trim(), height: $('pHeight').value.trim(),
+    act: $('pAct').value, delta: $('pGoal').value, auto: $('pAuto').checked
+  });
+  let lastCalc = null;
+  function updateCalc() {
+    const lw = latestWeight();
+    lastCalc = calcGoal(formProfile(), lw && lw.kg);
+    if (!lw) { $('calcOut').textContent = '먼저 홈 화면의 "몸무게"에서 몸무게를 한 번 기록해 주세요.'; }
+    else if (!lastCalc) { $('calcOut').textContent = '성별, 출생연도, 키를 넣으면 계산돼요.'; }
+    else {
+      $('calcOut').innerHTML = `${lastCalc.age}세 · ${r1(lw.kg)}kg 기준<br>기초대사량 약 ${lastCalc.bmr.toLocaleString()} kcal · 유지 칼로리 약 ${lastCalc.tdee.toLocaleString()} kcal<br><b>추천 목표: ${lastCalc.goal.toLocaleString()} kcal</b>`
+        + (lastCalc.floored ? `<br>너무 낮아지지 않게 최소치로 맞췄어요.` : '');
+    }
+    $('btnCalc').disabled = !lastCalc;
+  }
+  ['pBirth', 'pHeight', 'pAct', 'pGoal'].forEach(id => $(id).addEventListener('input', updateCalc));
+  $('btnCalc').onclick = () => { if (lastCalc) $('goal').value = lastCalc.goal; };
   $('btnCloseSet').onclick = closeSheets;
   $('btnLoadModels').onclick = async () => {
     $('setErr').textContent = '';
@@ -691,12 +884,13 @@
     ls.set('model', $('model').value || DEFAULT_MODEL);
     const g = Number($('goal').value);
     if (g >= 500 && g <= 6000) ls.set('goal', String(Math.round(g)));
+    setProfile(formProfile());
     closeSheets(); render();
   };
 
   // ---------- 백업 ----------
   $('btnExport').onclick = async () => {
-    const data = { app: 'bablog', version: 1, exportedAt: new Date().toISOString(), goal: settings().goal, meals: await allMeals() };
+    const data = { app: 'bablog', version: 1, exportedAt: new Date().toISOString(), goal: settings().goal, profile: getProfile(), weights: getWeightMap(), meals: await allMeals() };
     const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
@@ -713,7 +907,14 @@
       const data = JSON.parse(await f.text());
       if (data.app !== 'bablog' || !Array.isArray(data.meals)) throw new Error('밥로그 백업 파일이 아니에요.');
       for (const m of data.meals) if (m && m.id && m.date && Array.isArray(m.items)) await putMeal(m);
-      $('setErr').textContent = `${data.meals.length}개 기록을 불러왔어요.`;
+      let wn = 0;
+      if (data.weights && typeof data.weights === 'object') {
+        const wm = getWeightMap();
+        for (const [d, kg] of Object.entries(data.weights)) if (/^\d{4}-\d{2}-\d{2}$/.test(d) && Number(kg) > 0) { wm[d] = Number(kg); wn++; }
+        setWeightMap(wm);
+      }
+      if (data.profile && typeof data.profile === 'object' && !getProfile().sex) setProfile(data.profile);
+      $('setErr').textContent = `식사 ${data.meals.length}개, 몸무게 ${wn}개 기록을 불러왔어요.`;
       render();
     } catch (err) { $('setErr').textContent = '불러오기 실패: ' + err.message; }
   };
