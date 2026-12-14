@@ -281,6 +281,17 @@
     return '간식';
   }
 
+  // 목록 순서: 아침 → 점심 → 저녁은 고정, 간식은 추가한 시각에 맞는 자리에 끼워 넣어요.
+  // (끼니 시작 시각: 아침 5시, 점심 11시, 저녁 16시 / 새벽 5시 전 간식은 맨 뒤)
+  const MEAL_START = { '아침': 5 * 60, '점심': 11 * 60, '저녁': 16 * 60 };
+  function mealOrder(m) {
+    if (m.mealType in MEAL_START) return MEAL_START[m.mealType];
+    const t = new Date(m.createdAt);
+    let min = t.getHours() * 60 + t.getMinutes();
+    if (min < 5 * 60) min += 24 * 60;
+    return min + 0.5; // 같은 시각이면 식사 뒤에
+  }
+
   // 사진 줄이기: 분석용(최대 1024px)과 기록용 썸네일(240px)
   function loadImage(file) {
     return new Promise((res, rej) => {
@@ -378,7 +389,7 @@
     $('nextDay').style.visibility = curDate >= today ? 'hidden' : 'visible';
 
     const { goal } = settings();
-    const meals = (await mealsOn(curDate)).sort((a, b) => a.createdAt - b.createdAt);
+    const meals = (await mealsOn(curDate)).sort((a, b) => mealOrder(a) - mealOrder(b) || a.createdAt - b.createdAt);
     const t = sumItems(meals.flatMap(m => m.items));
     $('totalKcal').textContent = r0(t.kcal).toLocaleString();
     $('goalKcal').textContent = goal.toLocaleString();
