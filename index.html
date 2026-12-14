@@ -277,6 +277,7 @@
   <div class="hint">기록은 이 폰의 브라우저에만 저장돼요. 가끔 내보내기로 백업해 두세요.</div>
   <div class="err" id="setErr"></div>
   <button class="btn sec" id="btnCloseSet" style="margin-top:14px">닫기</button>
+  <div class="hint" style="text-align:center;margin-top:12px">밥로그 버전 2026.12.14</div>
 </div>
 
 <!-- 몸무게 시트 -->
@@ -747,8 +748,8 @@
   let quickCache = [];
   async function renderQuick() {
     quickCache = await quickOptions();
-    $('quickCard').classList.toggle('hidden', !quickCache.length);
-    $('quickChips').innerHTML = quickCache.map(o => chipHtml(o, favEdit)).join('');
+    $('quickChips').innerHTML = quickCache.length ? quickCache.map(o => chipHtml(o, favEdit)).join('')
+      : `<div class="muted" style="font-size:14px">같은 음식을 두 번 이상 기록하면 여기에 자동으로 나와요.<br>기록 화면의 "⭐ 이 구성을 자주 먹는 것에 저장"으로 직접 추가할 수도 있어요.</div>`;
     $('btnFavEdit').classList.toggle('hidden', !getFavs().length);
     $('btnFavEdit').textContent = favEdit ? '완료' : '편집';
   }

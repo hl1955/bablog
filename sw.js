@@ -1,6 +1,6 @@
 // 앱 화면 파일만 저장해 두고, 인터넷이 없을 때도 열리게 해요.
 // AI 분석 요청은 저장하지 않아요.
-const CACHE = 'bablog-v1';
+const CACHE = 'bablog-v2';
 const FILES = ['./', './index.html', './manifest.json', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', e => {
