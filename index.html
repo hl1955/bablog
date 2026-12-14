@@ -166,6 +166,8 @@
 
   <div id="resultArea" class="hidden">
     <div class="note" id="aiNote"></div>
+    <label class="f">날짜</label>
+    <input type="date" id="mealDate">
     <label class="f">끼니</label>
     <div class="seg" id="mealType">
       <button data-v="아침">아침</button><button data-v="점심">점심</button><button data-v="저녁">저녁</button><button data-v="간식">간식</button>
@@ -520,6 +522,8 @@
     $('aiNote').textContent = draft.note ? '💬 ' + draft.note : '';
     $('aiNote').classList.toggle('hidden', !draft.note);
     setMealType(draft.mealType);
+    $('mealDate').max = ymd(new Date());
+    $('mealDate').value = draft.isEdit ? draft.orig.date : curDate;
     renderItems();
   }
 
@@ -600,10 +604,26 @@
       .map(it => ({ name: (it.name || '').trim() || '음식', grams: r0(it.grams), kcal: r0(it.kcal), carbs: r1(it.carbs), protein: r1(it.protein), fat: r1(it.fat) }))
       .filter(it => it.kcal > 0 || it.name !== '음식');
     if (!items.length) { $('addErr').textContent = '저장할 음식이 없어요.'; return; }
-    const meal = draft.isEdit ? draft.orig : { id: uid(), date: curDate, createdAt: curDate === ymd(new Date()) ? Date.now() : parseYmd(curDate).getTime() + 12 * 3600e3 };
+    const today = ymd(new Date());
+    let date = $('mealDate').value || curDate;
+    if (date > today) date = today;
+    let meal;
+    if (draft.isEdit) {
+      meal = draft.orig;
+      if (meal.date !== date) {
+        // 날짜를 옮기면 시각(몇 시 몇 분)은 그대로 두고 날짜만 바꿔요
+        const old = new Date(meal.createdAt), nd = parseYmd(date);
+        nd.setHours(old.getHours(), old.getMinutes(), old.getSeconds(), 0);
+        meal.date = date;
+        meal.createdAt = nd.getTime();
+      }
+    } else {
+      meal = { id: uid(), date, createdAt: date === today ? Date.now() : parseYmd(date).getTime() + 12 * 3600e3 };
+    }
     Object.assign(meal, { items, mealType: draft.mealType, photo: draft.photo, note: draft.note, memo: $('memo').value.trim() });
     await putMeal(meal);
     closeSheets();
+    curDate = date;
     render();
   };
 
